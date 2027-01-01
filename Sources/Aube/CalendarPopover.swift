@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import Combine
 import EventKit
+import ServiceManagement
 
 enum PopoverLayout: String, CaseIterable {
     case standard
@@ -424,12 +425,52 @@ final class CalendarEventStore: ObservableObject {
     }
 }
 
+/// Read the real macOS login-item status, rather than storing a separate flag.
+private enum LoginItemManager {
+    static var status: SMAppService.Status { SMAppService.mainApp.status }
+
+    static func isRegistered(_ status: SMAppService.Status) -> Bool {
+        status == .enabled || status == .requiresApproval
+    }
+
+    static func apply(_ enabled: Bool) throws -> SMAppService.Status {
+        let service = SMAppService.mainApp
+        if enabled != isRegistered(service.status) {
+            do {
+                if enabled {
+                    try service.register()
+                } else {
+                    try service.unregister()
+                }
+            } catch {
+                // A service awaiting approval is registered, but will not launch yet.
+                // If macOS did not reach the requested registration state, surface its error.
+                if enabled != isRegistered(service.status) { throw error }
+            }
+        }
+        let result = service.status
+        guard enabled == isRegistered(result) else {
+            throw LoginItemError.stateNotConfirmed
+        }
+        return result
+    }
+
+    private enum LoginItemError: LocalizedError {
+        case stateNotConfirmed
+
+        var errorDescription: String? {
+            "macOS did not confirm the requested login item registration."
+        }
+    }
+}
+
 private struct SettingsDraft: Equatable {
     var compact: Bool
     var menuFormat: MenuBarFormat
     var customFormat: String
     var showIcon: Bool
     var showAgenda: Bool
+    var openAtLogin: Bool
 
     static var current: SettingsDraft {
         let defaults = UserDefaults.standard
@@ -438,7 +479,8 @@ private struct SettingsDraft: Equatable {
             menuFormat: MenuBarFormat.resolved(defaults.string(forKey: "menuBarFormat") ?? "", legacyShowTime: defaults.bool(forKey: "showTimeInMenu")),
             customFormat: defaults.string(forKey: "customMenuBarFormat") ?? MenuBarFormat.defaultCustomPattern,
             showIcon: defaults.object(forKey: "showHorizonIcon") as? Bool ?? true,
-            showAgenda: defaults.object(forKey: "showCalendarEvents") as? Bool ?? false
+            showAgenda: defaults.object(forKey: "showCalendarEvents") as? Bool ?? false,
+            openAtLogin: LoginItemManager.isRegistered(LoginItemManager.status)
         )
     }
 
@@ -454,11 +496,13 @@ private struct SettingsDraft: Equatable {
 }
 
 private enum SettingsSection: String, CaseIterable {
+    case general = "General"
     case display = "Display"
     case calendar = "Calendar"
 
     var icon: String {
         switch self {
+        case .general: return "gearshape"
         case .display: return "slider.horizontal.3"
         case .calendar: return "calendar"
         }
@@ -472,6 +516,7 @@ struct AubeSettings: View {
     @State private var saving = false
     @State private var message: String?
     @State private var section: SettingsSection = .display
+    @State private var loginStatus = LoginItemManager.status
     @ObservedObject private var eventStore = CalendarEventStore.shared
 
     var body: some View {
@@ -484,6 +529,8 @@ struct AubeSettings: View {
                         Text(section.rawValue)
                             .font(.system(size: 19, weight: .semibold))
                         switch section {
+                        case .general:
+                            generalPreferences
                         case .display:
                             displayPreferences
                         case .calendar:
@@ -500,10 +547,14 @@ struct AubeSettings: View {
         }
         .frame(width: 490, height: 400)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { eventStore.refreshAuthorization() }
+        .onAppear {
+            eventStore.refreshAuthorization()
+            refreshLoginStatus()
+        }
         .onChange(of: draft) { _, _ in message = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             eventStore.refreshAuthorization()
+            refreshLoginStatus()
         }
     }
 
@@ -539,6 +590,53 @@ struct AubeSettings: View {
         .frame(width: 130)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: .underPageBackgroundColor).opacity(0.4))
+    }
+
+    private var generalPreferences: some View {
+        preferenceGroup("Startup") {
+            Toggle("Open at Login", isOn: $draft.openAtLogin)
+                .toggleStyle(.switch)
+                .disabled(saving)
+            Text("Start Aube automatically when you sign in to your Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: loginStatus == .enabled ? "checkmark.circle.fill" : "info.circle")
+                    .foregroundStyle(loginStatus == .enabled ? Color.green : Color.secondary)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(loginStatusLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if loginStatus == .requiresApproval {
+                        Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    private var loginStatusLabel: String {
+        switch loginStatus {
+        case .enabled: return "Enabled in macOS Login Items."
+        case .requiresApproval: return "Awaiting macOS approval. Enable Aube in Login Items."
+        case .notRegistered: return "Not registered in macOS Login Items."
+        case .notFound: return "macOS could not find this app’s login service. Use an installed app at a stable location."
+        @unknown default: return "Login item status unavailable."
+        }
+    }
+
+    private func refreshLoginStatus() {
+        guard !saving else { return }
+        let hadUnsavedLoginChange = draft.openAtLogin != saved.openAtLogin
+        loginStatus = LoginItemManager.status
+        let actual = LoginItemManager.isRegistered(loginStatus)
+        saved.openAtLogin = actual
+        if !hadUnsavedLoginChange { draft.openAtLogin = actual }
     }
 
     private var displayPreferences: some View {
@@ -616,14 +714,34 @@ struct AubeSettings: View {
     }
 
     private var calendarPreferences: some View {
-        preferenceGroup("Events") {
+        preferenceGroup("Integration") {
+            HStack(alignment: .center, spacing: 10) {
+                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 35, height: 35)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 24))
+                        .frame(width: 35, height: 35)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Apple Calendar")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Uses calendars configured on this Mac.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            Divider()
             Toggle("Show calendar events", isOn: $draft.showAgenda)
                 .toggleStyle(.switch)
                 .disabled(saving)
-            Text("Display events from the calendars already configured on your Mac.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
 
             if draft.showAgenda {
                 Divider()
@@ -688,18 +806,34 @@ struct AubeSettings: View {
         saving = true
         defer { saving = false }
 
-        let selected = draft
+        var selected = draft
+        if selected.openAtLogin != saved.openAtLogin {
+            do {
+                loginStatus = try LoginItemManager.apply(selected.openAtLogin)
+            } catch {
+                loginStatus = LoginItemManager.status
+                saved.openAtLogin = LoginItemManager.isRegistered(loginStatus)
+                message = "Could not change Open at Login: " + error.localizedDescription
+                return
+            }
+        } else {
+            // Respect external changes in macOS; do not silently re-register an item.
+            loginStatus = LoginItemManager.status
+        }
+        selected.openAtLogin = LoginItemManager.isRegistered(loginStatus)
+        let loginNeedsApproval = selected.openAtLogin && loginStatus == .requiresApproval
         selected.persist()
         saved = selected
+        draft = selected
         if selected.showAgenda {
             do {
                 try await eventStore.requestAccess()
-                message = eventStore.hasAccess ? "Settings saved. Calendar connected." : "Settings saved. Calendar access is not enabled."
+                message = loginNeedsApproval ? "Settings saved. Open at Login awaits macOS approval." : (eventStore.hasAccess ? "Settings saved. Calendar connected." : "Settings saved. Calendar access is not enabled.")
             } catch {
                 message = "Settings saved, but Calendar could not be connected. Try again."
             }
         } else {
-            message = "Settings saved."
+            message = loginNeedsApproval ? "Settings saved. Open at Login awaits macOS approval." : "Settings saved."
         }
     }
 }
