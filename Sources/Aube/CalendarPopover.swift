@@ -426,7 +426,8 @@ final class CalendarEventStore: ObservableObject {
 
 private struct SettingsDraft: Equatable {
     var compact: Bool
-    var showTime: Bool
+    var menuFormat: MenuBarFormat
+    var customFormat: String
     var showIcon: Bool
     var showAgenda: Bool
 
@@ -434,7 +435,8 @@ private struct SettingsDraft: Equatable {
         let defaults = UserDefaults.standard
         return SettingsDraft(
             compact: defaults.string(forKey: "popoverLayout") == PopoverLayout.compact.rawValue,
-            showTime: defaults.object(forKey: "showTimeInMenu") as? Bool ?? false,
+            menuFormat: MenuBarFormat.resolved(defaults.string(forKey: "menuBarFormat") ?? "", legacyShowTime: defaults.bool(forKey: "showTimeInMenu")),
+            customFormat: defaults.string(forKey: "customMenuBarFormat") ?? MenuBarFormat.defaultCustomPattern,
             showIcon: defaults.object(forKey: "showHorizonIcon") as? Bool ?? true,
             showAgenda: defaults.object(forKey: "showCalendarEvents") as? Bool ?? false
         )
@@ -443,7 +445,9 @@ private struct SettingsDraft: Equatable {
     func persist() {
         let defaults = UserDefaults.standard
         defaults.set(compact ? PopoverLayout.compact.rawValue : PopoverLayout.standard.rawValue, forKey: "popoverLayout")
-        defaults.set(showTime, forKey: "showTimeInMenu")
+        defaults.set(menuFormat.rawValue, forKey: "menuBarFormat")
+        defaults.set(customFormat, forKey: "customMenuBarFormat")
+        defaults.set(menuFormat != .dateOnly, forKey: "showTimeInMenu")
         defaults.set(showIcon, forKey: "showHorizonIcon")
         defaults.set(showAgenda, forKey: "showCalendarEvents")
     }
@@ -494,7 +498,7 @@ struct AubeSettings: View {
             Divider()
             actions
         }
-        .frame(width: 490, height: 330)
+        .frame(width: 490, height: 400)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear { eventStore.refreshAuthorization() }
         .onChange(of: draft) { _, _ in message = nil }
@@ -551,13 +555,62 @@ struct AubeSettings: View {
             }
 
             preferenceGroup("Menu bar") {
-                Toggle("Show time", isOn: $draft.showTime)
-                    .toggleStyle(.switch)
-                    .disabled(saving)
+                Picker("Format", selection: $draft.menuFormat) {
+                    ForEach(MenuBarFormat.allCases, id: \.self) { format in
+                        Text(format.title).tag(format)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(saving)
+                if draft.menuFormat == .custom {
+                    TextField("Custom date and time format", text: $draft.customFormat)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.body, design: .monospaced))
+                        .disabled(saving)
+                    Text("EEE weekday · MMM month · d day · HH 24h · h 12h · mm minutes · ss seconds · a AM/PM")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !validFormat {
+                        Text("Enter a non-empty format with balanced quotes (max. 100 characters).")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 Divider()
                 Toggle("Show Horizon icon", isOn: $draft.showIcon)
                     .toggleStyle(.switch)
                     .disabled(saving)
+                Divider()
+                menuBarPreview
+            }
+        }
+    }
+
+    private var validFormat: Bool {
+        draft.menuFormat != .custom || MenuBarFormat.isValidCustomPattern(draft.customFormat)
+    }
+
+    private var menuBarPreview: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Preview")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: draft.menuFormat.requiresSecondUpdates(customPattern: draft.customFormat) ? 1 : 60)) { context in
+                HStack(spacing: 7) {
+                    if draft.showIcon {
+                        Image("Horizon").renderingMode(.template)
+                    }
+                    Text(validFormat ? draft.menuFormat.label(for: context.date, customPattern: draft.customFormat) : "—")
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5))
             }
         }
     }
@@ -623,7 +676,7 @@ struct AubeSettings: View {
                     Task { @MainActor in await save() }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(saving || (draft == saved && !(draft.showAgenda && eventStore.canRequestAccess)))
+                .disabled(saving || !validFormat || (draft == saved && !(draft.showAgenda && eventStore.canRequestAccess)))
             }
         }
         .padding(.horizontal, 16)
@@ -631,7 +684,7 @@ struct AubeSettings: View {
     }
 
     private func save() async {
-        guard !saving else { return }
+        guard !saving, validFormat else { return }
         saving = true
         defer { saving = false }
 
@@ -667,7 +720,7 @@ final class SettingsWindow {
         if let window {
             if !window.isVisible {
                 window.contentViewController = NSHostingController(rootView: AubeSettings())
-                window.setContentSize(NSSize(width: 490, height: 330))
+                window.setContentSize(NSSize(width: 490, height: 400))
             }
             settingsWindow = window
         } else {
@@ -678,7 +731,7 @@ final class SettingsWindow {
             newWindow.isReleasedWhenClosed = false
             newWindow.hidesOnDeactivate = false
             newWindow.collectionBehavior = [.moveToActiveSpace]
-            newWindow.setContentSize(NSSize(width: 490, height: 330))
+            newWindow.setContentSize(NSSize(width: 490, height: 400))
             newWindow.center()
             window = newWindow
             settingsWindow = newWindow
