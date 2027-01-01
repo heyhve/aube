@@ -24,10 +24,6 @@ struct AubeApp: App {
             .accessibilityLabel("Aube, \(clock.now.formatted(date: .complete, time: .shortened))")
         }
         .menuBarExtraStyle(.window)
-
-        Settings {
-            AubeSettings()
-        }
     }
 }
 
