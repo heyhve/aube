@@ -51,4 +51,21 @@ final class WorldClockTests: XCTestCase {
         XCTAssertTrue(WorldClock.matches("New York", excluding: []).contains("America/New_York"))
         XCTAssertFalse(WorldClock.matches("Toronto", excluding: ["America/Toronto"]).contains("America/Toronto"))
     }
+
+    func testSearchAcceptsFullIANAIDAndWhitespace() {
+        XCTAssertTrue(WorldClock.matches("  America/New_York  ", excluding: []).contains("America/New_York"))
+        XCTAssertTrue(WorldClock.matches("tOrOnTo", excluding: []).contains("America/Toronto"))
+        XCTAssertTrue(WorldClock.matches("UTC", excluding: []).contains("UTC"))
+        XCTAssertTrue(WorldClock.matches(" ", excluding: []).isEmpty)
+        XCTAssertEqual(WorldClock.decode("not JSON"), [])
+        XCTAssertEqual(WorldClock(id: "Asia/Tokyo", label: "   ").displayName, "Tokyo")
+    }
+
+    func testQuarterHourAndLocalOffset() {
+        let instant = date("2027-01-01T12:00:00Z")
+        let utc = TimeZone(secondsFromGMT: 0)!
+        XCTAssertEqual(WorldClock(id: "Asia/Kathmandu").difference(at: instant, relativeTo: utc), "+5h45m")
+        XCTAssertEqual(WorldClock(id: "UTC").difference(at: instant, relativeTo: utc), "Local")
+        XCTAssertEqual(WorldClock(id: "invalid").time(at: instant, format: .system), "—")
+    }
 }

@@ -1,0 +1,38 @@
+name: macOS CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Tests and native builds
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Swift unit tests
+        run: swift test
+
+      - name: Build Debug app
+        run: |
+          xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Debug -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/AubeBuild" CODE_SIGNING_ALLOWED=NO build
+          test -x "$RUNNER_TEMP/AubeBuild/Build/Products/Debug/Aube.app/Contents/MacOS/Aube"
+
+      - name: Build Release app
+        run: |
+          xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Release -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/AubeBuild" CODE_SIGNING_ALLOWED=NO build
+          test -x "$RUNNER_TEMP/AubeBuild/Build/Products/Release/Aube.app/Contents/MacOS/Aube"

@@ -69,7 +69,7 @@ public struct WorldClock: Codable, Equatable, Identifiable {
     }
 
     public static func matches(_ query: String, excluding: Set<String>) -> [String] {
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: " ")
         guard !search.isEmpty else { return [] }
         return availableIDs.filter { id in
             !excluding.contains(id) && id.replacingOccurrences(of: "_", with: " ")

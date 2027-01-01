@@ -17,7 +17,21 @@ Requires macOS 14 or later and Xcode.
 6. In Calendar Settings, choose All calendars or individual calendars once access is granted. Save to apply filtering to both event markers and the agenda. An explicit empty selection shows no events.
 7. In World Clocks Settings, search for a city or IANA time zone, add it, optionally rename it, reorder using arrows, choose a time format, and Save. Use Show world clocks to hide the module without deleting your cities. Choose Layout → List (default) for compact event-style rows (time, city, difference) or Cards for three cards per row. Previous Auto preferences resolve to List. The selection applies to both popover sizes and is saved with the other settings. Date rollover is indicated by +1d/−1d (or the applicable difference), and clock offsets are relative to the Mac's time zone.
 
-The pure calendar and world-clock logic can be tested with `swift test` from the repository root. Native app builds and UI should be tested on a Mac; this initial source was prepared on a non-macOS executor and has not been compiled with Xcode.
+## Testing and regression checks
+
+The [macOS CI workflow](https://github.com/heyhve/aube/actions/workflows/macos-ci.yml) runs on pushes, pull requests and manual dispatch. It executes the Swift package unit tests and compiles the native Aube app in Debug and Release without distribution signing. Any failed test or build fails the workflow. For enforced merges, configure the **Tests and native builds** check as required in the repository's branch rules after the first successful run.
+
+Run the same checks locally:
+
+```sh
+swift test
+xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Debug -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Release -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+Tests exercise month grids, leap years, navigation, DST, agenda day boundaries, menu formatting and seconds scheduling decisions, calendar selection, clock time zones/search/ordering, settings migration and persistence, and login registration transitions with a fake service. Tests use isolated preferences and synthetic dates; they do not access personal events or modify OS login items.
+
+Before release, run the [native smoke checklist](TESTING.md). CI compilation and unit tests cannot verify real Calendar permissions, login-session behavior, or the interactive appearance of the menu bar popover.
 
 ## Open at Login
 

@@ -4,35 +4,6 @@ import Combine
 import EventKit
 import ServiceManagement
 
-enum PopoverLayout: String, CaseIterable {
-    case standard
-    case compact
-
-    var title: String {
-        switch self {
-        case .standard: return "Standard"
-        case .compact: return "Compact"
-        }
-    }
-}
-
-/// The layout is independent of the overall popover size.
-private enum WorldClockLayout: String, CaseIterable {
-    case cards, list
-
-    var title: String {
-        switch self {
-        case .cards: return "Cards"
-        case .list: return "List"
-        }
-    }
-
-    /// Legacy Auto and missing preferences resolve to List.
-    static func resolved(_ raw: String) -> Self {
-        Self(rawValue: raw) ?? .list
-    }
-}
-
 @MainActor
 struct CalendarPopover: View {
     let now: Date
@@ -475,18 +446,11 @@ struct AgendaEvent: Identifiable {
     let allDay: Bool
 
     func overlaps(_ interval: DateInterval) -> Bool {
-        if start == end {
-            return start >= interval.start && start < interval.end
-        }
-        return start < interval.end && end > interval.start
+        AgendaTiming.overlaps(start: start, end: end, interval: interval)
     }
 
     func timeLabel(on date: Date, calendar: Calendar) -> String {
-        if allDay { return "All day" }
-        guard let day = calendar.dateInterval(of: .day, for: date) else { return "" }
-        let begins = start < day.start ? "←" : start.formatted(date: .omitted, time: .shortened)
-        let ends = end > day.end ? "→" : end.formatted(date: .omitted, time: .shortened)
-        return begins + "–" + ends
+        AgendaTiming.label(start: start, end: end, allDay: allDay, on: date, calendar: calendar)
     }
 }
 
@@ -583,78 +547,16 @@ private enum LoginItemManager {
 
     static func apply(_ enabled: Bool) throws -> SMAppService.Status {
         let service = SMAppService.mainApp
-        if enabled != isRegistered(service.status) {
-            do {
-                if enabled {
-                    try service.register()
-                } else {
-                    try service.unregister()
-                }
-            } catch {
-                // A service awaiting approval is registered, but will not launch yet.
-                // If macOS did not reach the requested registration state, surface its error.
-                if enabled != isRegistered(service.status) { throw error }
-            }
-        }
-        let result = service.status
-        guard enabled == isRegistered(result) else {
-            throw LoginItemError.stateNotConfirmed
-        }
-        return result
-    }
-
-    private enum LoginItemError: LocalizedError {
-        case stateNotConfirmed
-
-        var errorDescription: String? {
-            "macOS did not confirm the requested login item registration."
-        }
+        return try LoginRegistration.apply(enabled: enabled, status: { service.status },
+                                           isRegistered: isRegistered,
+                                           register: { try service.register() },
+                                           unregister: { try service.unregister() })
     }
 }
 
-private struct SettingsDraft: Equatable {
-    var compact: Bool
-    var menuFormat: MenuBarFormat
-    var customFormat: String
-    var showIcon: Bool
-    var showAgenda: Bool
-    var openAtLogin: Bool
-    var calendarFilter: CalendarFilter
-    var showWorldClocks: Bool
-    var worldClocks: [WorldClock]
-    var worldClockFormat: WorldClockFormat
-    var worldClockLayout: WorldClockLayout
-
+private extension SettingsDraft {
     static var current: SettingsDraft {
-        let defaults = UserDefaults.standard
-        return SettingsDraft(
-            compact: defaults.string(forKey: "popoverLayout") == PopoverLayout.compact.rawValue,
-            menuFormat: MenuBarFormat.resolved(defaults.string(forKey: "menuBarFormat") ?? "", legacyShowTime: defaults.bool(forKey: "showTimeInMenu")),
-            customFormat: defaults.string(forKey: "customMenuBarFormat") ?? MenuBarFormat.defaultCustomPattern,
-            showIcon: defaults.object(forKey: "showHorizonIcon") as? Bool ?? true,
-            showAgenda: defaults.object(forKey: "showCalendarEvents") as? Bool ?? false,
-            openAtLogin: LoginItemManager.isRegistered(LoginItemManager.status),
-            calendarFilter: CalendarFilter(storage: defaults.string(forKey: "calendarFilter") ?? ""),
-            showWorldClocks: defaults.bool(forKey: "showWorldClocks"),
-            worldClocks: WorldClock.decode(defaults.string(forKey: "worldClocks") ?? "[]"),
-            worldClockFormat: WorldClockFormat(rawValue: defaults.string(forKey: "worldClockFormat") ?? "") ?? .system,
-            worldClockLayout: WorldClockLayout.resolved(defaults.string(forKey: "worldClockLayout") ?? "")
-        )
-    }
-
-    func persist() {
-        let defaults = UserDefaults.standard
-        defaults.set(compact ? PopoverLayout.compact.rawValue : PopoverLayout.standard.rawValue, forKey: "popoverLayout")
-        defaults.set(menuFormat.rawValue, forKey: "menuBarFormat")
-        defaults.set(customFormat, forKey: "customMenuBarFormat")
-        defaults.set(menuFormat != .dateOnly, forKey: "showTimeInMenu")
-        defaults.set(showIcon, forKey: "showHorizonIcon")
-        defaults.set(showAgenda, forKey: "showCalendarEvents")
-        defaults.set(calendarFilter.storage, forKey: "calendarFilter")
-        defaults.set(WorldClock.encode(worldClocks), forKey: "worldClocks")
-        defaults.set(worldClockFormat.rawValue, forKey: "worldClockFormat")
-        defaults.set(worldClockLayout.rawValue, forKey: "worldClockLayout")
-        defaults.set(showWorldClocks, forKey: "showWorldClocks")
+        load(defaults: .standard, openAtLogin: LoginItemManager.isRegistered(LoginItemManager.status))
     }
 }
 
