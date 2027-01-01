@@ -2,7 +2,7 @@
 
 A quiet, native macOS menu bar companion for your date, calendar and world clocks.
 
-**Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings and an initial EventKit agenda integration. Native validation of the latest changes is pending. World clocks and release binaries are not yet available.
+**Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings and an initial EventKit agenda integration, and native Open at Login registration. Native validation of the latest changes is pending. World clocks and release binaries are not yet available.
 
 ## Run locally
 
@@ -16,12 +16,22 @@ Requires macOS 14 or later and Xcode.
 
 The pure calendar logic can be tested with `swift test` from the repository root. Native app builds and UI should be tested on a Mac; this initial source was prepared on a non-macOS executor and has not been compiled with Xcode.
 
+## Open at Login
+
+Open Aube Settings → General, turn on **Open at Login**, and click Save. Aube registers its current application bundle with macOS Service Management; the status comes from macOS rather than a separate preference. If approval is required, use **Open Login Items**. Turning the switch off and saving unregisters the item.
+
+For reliable testing, use one installed `Aube.app` at a stable location (e.g. Applications), rather than moving or repeatedly rebuilding the app bundle in Xcode's DerivedData directory. Validate the entry in System Settings → General → Login Items & Extensions, then log out and back in to verify launch; disable it, save, and repeat to verify removal.
+
+## Developer diagnostics
+
+Some macOS versions may emit `NSCocoaErrorDomain Code=4097` / `com.apple.linkd.autoShortcut`, AppIntents registration, or XPC invalidation messages after launch in Xcode. Aube does not currently implement App Intents or App Shortcuts. These are runtime service diagnostics, not Swift compiler errors; their root cause has not been verified. If Aube launches and the calendar/settings work, do not disable logging, grant unrelated permissions, or modify system services to hide them. Compare running the same app directly from Finder with an Xcode launch; record macOS/Xcode versions and any actual functional failure if they persist.
+
 ## Roadmap
 
 - [x] Initial menu bar and monthly calendar source scaffold (native build pending)
 - [ ] Validate initial Apple Calendar integration and event markers on macOS; add calendar selection
 - [ ] World clocks
-- [ ] Persisted module settings and launch at login
+- [ ] Validate native Open at Login registration/removal and remaining persisted module settings
 - [ ] Validate Standard/Compact layouts, accessibility and native rendering
 
 ## License
