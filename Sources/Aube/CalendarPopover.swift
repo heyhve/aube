@@ -16,20 +16,20 @@ enum PopoverLayout: String, CaseIterable {
     }
 }
 
-/// Automatic preserves the original Standard/Compact presentation.
+/// The layout is independent of the overall popover size.
 private enum WorldClockLayout: String, CaseIterable {
-    case automatic, cards, list
+    case cards, list
 
     var title: String {
         switch self {
-        case .automatic: return "Auto"
         case .cards: return "Cards"
         case .list: return "List"
         }
     }
 
-    func usesCards(isCompact: Bool) -> Bool {
-        self == .cards || (self == .automatic && isCompact)
+    /// Legacy Auto and missing preferences resolve to List.
+    static func resolved(_ raw: String) -> Self {
+        Self(rawValue: raw) ?? .list
     }
 }
 
@@ -42,7 +42,7 @@ struct CalendarPopover: View {
     @AppStorage("showWorldClocks") private var showWorldClocks = false
     @AppStorage("worldClocks") private var worldClocksRaw = "[]"
     @AppStorage("worldClockFormat") private var clockFormat: WorldClockFormat = .system
-    @AppStorage("worldClockLayout") private var clockLayout: WorldClockLayout = .automatic
+    @AppStorage("worldClockLayout") private var clockLayoutRaw = WorldClockLayout.list.rawValue
     private var clocks: [WorldClock] { WorldClock.decode(worldClocksRaw) }
     private var displaysClocks: Bool { showWorldClocks && !clocks.isEmpty }
     @ObservedObject private var eventStore = CalendarEventStore.shared
@@ -52,7 +52,7 @@ struct CalendarPopover: View {
     private var grid: MonthGrid { MonthGrid() }
     private var calendar: Calendar { grid.calendar }
     private var isCompact: Bool { layout == .compact }
-    private var clocksUseCards: Bool { clockLayout.usesCards(isCompact: isCompact) }
+    private var clocksUseCards: Bool { WorldClockLayout.resolved(clockLayoutRaw) == .cards }
     private var dayHeight: CGFloat { isCompact ? 20 : 32 }
     private var popoverWidth: CGFloat { isCompact ? (showAgenda || displaysClocks ? 256 : 200) : 336 }
 
@@ -638,7 +638,7 @@ private struct SettingsDraft: Equatable {
             showWorldClocks: defaults.bool(forKey: "showWorldClocks"),
             worldClocks: WorldClock.decode(defaults.string(forKey: "worldClocks") ?? "[]"),
             worldClockFormat: WorldClockFormat(rawValue: defaults.string(forKey: "worldClockFormat") ?? "") ?? .system,
-            worldClockLayout: WorldClockLayout(rawValue: defaults.string(forKey: "worldClockLayout") ?? "") ?? .automatic
+            worldClockLayout: WorldClockLayout.resolved(defaults.string(forKey: "worldClockLayout") ?? "")
         )
     }
 
@@ -991,11 +991,6 @@ struct AubeSettings: View {
                 }
                 .pickerStyle(.segmented)
                 .disabled(saving)
-                if draft.worldClockLayout == .automatic {
-                    Text("Cards in Compact, list in Standard.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
                 Picker("Time format", selection: $draft.worldClockFormat) {
                     ForEach(WorldClockFormat.allCases, id: \.self) { format in
                         Text(format.title).tag(format)
