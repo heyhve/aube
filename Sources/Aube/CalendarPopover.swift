@@ -21,6 +21,12 @@ struct CalendarPopover: View {
     let now: Date
     @AppStorage("popoverLayout") private var layout: PopoverLayout = .standard
     @AppStorage("showCalendarEvents") private var showAgenda = false
+    @AppStorage("calendarFilter") private var calendarFilterRaw = ""
+    @AppStorage("showWorldClocks") private var showWorldClocks = false
+    @AppStorage("worldClocks") private var worldClocksRaw = "[]"
+    @AppStorage("worldClockFormat") private var clockFormat: WorldClockFormat = .system
+    private var clocks: [WorldClock] { WorldClock.decode(worldClocksRaw) }
+    private var displaysClocks: Bool { showWorldClocks && !clocks.isEmpty }
     @ObservedObject private var eventStore = CalendarEventStore.shared
     @State private var monthEvents: [AgendaEvent] = []
     @State private var displayedMonth = Date()
@@ -29,7 +35,7 @@ struct CalendarPopover: View {
     private var calendar: Calendar { grid.calendar }
     private var isCompact: Bool { layout == .compact }
     private var dayHeight: CGFloat { isCompact ? 20 : 32 }
-    private var popoverWidth: CGFloat { isCompact ? (showAgenda ? 256 : 200) : 336 }
+    private var popoverWidth: CGFloat { isCompact ? (showAgenda || displaysClocks ? 256 : 200) : 336 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: isCompact ? 4 : 12) {
@@ -40,6 +46,10 @@ struct CalendarPopover: View {
             if showAgenda {
                 Divider()
                 agendaSection
+            }
+            if displaysClocks {
+                Divider()
+                worldClockSection
             }
             if !isCompact {
                 Divider()
@@ -60,6 +70,7 @@ struct CalendarPopover: View {
         }
         .onChange(of: displayedMonth) { _, _ in refreshMonthEvents() }
         .onChange(of: showAgenda) { _, _ in refreshMonthEvents() }
+        .onChange(of: calendarFilterRaw) { _, _ in refreshMonthEvents() }
         .onChange(of: eventStore.authorization) { _, _ in refreshMonthEvents() }
         .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
             refreshMonthEvents()
@@ -245,7 +256,7 @@ struct CalendarPopover: View {
             monthEvents = []
             return
         }
-        monthEvents = eventStore.events(in: month)
+        monthEvents = eventStore.events(in: month, filter: CalendarFilter(storage: calendarFilterRaw))
     }
 
     private func events(on date: Date) -> [AgendaEvent] {
@@ -280,7 +291,7 @@ struct CalendarPopover: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else if items.isEmpty {
-                Text("No events scheduled")
+                Text(CalendarFilter(storage: calendarFilterRaw) == .selected([]) ? "No calendars selected" : "No events scheduled")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if items.count > 4 {
@@ -340,6 +351,85 @@ struct CalendarPopover: View {
         }
     }
 
+    @ViewBuilder
+    private var worldClockSection: some View {
+        if clocks.count > (isCompact ? 6 : 5) {
+            ScrollView {
+                clockContents
+            }
+            .frame(height: isCompact ? 112 : 126)
+        } else {
+            clockContents
+        }
+    }
+
+    @ViewBuilder
+    private var clockContents: some View {
+        if isCompact {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+                ForEach(clocks) { clock in
+                    VStack(spacing: 1) {
+                        Text(clock.displayName)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Text(clock.time(at: now, format: clockFormat))
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Text(clockDifference(clock))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 6))
+                    .help(clockHelp(clock))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(clockHelp(clock)))
+                }
+            }
+        } else {
+            VStack(spacing: 5) {
+                ForEach(clocks) { clock in
+                    HStack(spacing: 6) {
+                        Text(clock.displayName)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
+                        Text(clockDifference(clock))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(clock.time(at: now, format: clockFormat))
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+                    .help(clockHelp(clock))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(clockHelp(clock)))
+                }
+            }
+        }
+    }
+
+    private func clockDifference(_ clock: WorldClock) -> String {
+        let offset = clock.difference(at: now)
+        if let day = clock.dayLabel(at: now) { return offset + " · " + day }
+        return offset
+    }
+
+    private func clockHelp(_ clock: WorldClock) -> String {
+        let day = clock.dayDifference(at: now)
+        let rollover = day == 0 ? "" : (day > 0 ? ", " + String(day) + " day(s) ahead" : ", " + String(abs(day)) + " day(s) behind")
+        return clock.displayName + ", " + clock.time(at: now, format: clockFormat) + ", " + clock.difference(at: now) + rollover + ", " + clock.id
+    }
+
     private func openCalendar() {
         NSWorkspace.shared.openApplication(
             at: URL(fileURLWithPath: "/System/Applications/Calendar.app"),
@@ -375,11 +465,19 @@ struct AgendaEvent: Identifiable {
     }
 }
 
+struct CalendarChoice: Identifiable {
+    let id: String
+    let title: String
+    let source: String
+    let color: Color
+}
+
 @MainActor
 final class CalendarEventStore: ObservableObject {
     static let shared = CalendarEventStore()
     private lazy var store = EKEventStore()
     @Published private(set) var authorization = EKEventStore.authorizationStatus(for: .event)
+    @Published private(set) var calendars: [CalendarChoice] = []
 
     private init() {}
 
@@ -404,9 +502,34 @@ final class CalendarEventStore: ObservableObject {
         _ = try await store.requestFullAccessToEvents()
     }
 
-    func events(in interval: DateInterval) -> [AgendaEvent] {
+    func refreshCalendars() {
+        refreshAuthorization()
+        guard hasAccess else {
+            calendars = []
+            return
+        }
+        calendars = store.calendars(for: .event).map { calendar in
+            let cgColor: CGColor? = calendar.cgColor
+            return CalendarChoice(id: calendar.calendarIdentifier, title: calendar.title,
+                                  source: calendar.source?.title ?? "Calendar", color: cgColor.map { Color(cgColor: $0) } ?? .accentColor)
+        }.sorted { a, b in
+            if a.source != b.source { return a.source.localizedStandardCompare(b.source) == .orderedAscending }
+            return a.title.localizedStandardCompare(b.title) == .orderedAscending
+        }
+    }
+
+    func events(in interval: DateInterval, filter: CalendarFilter) -> [AgendaEvent] {
         guard hasAccess, EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return [] }
-        let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: nil)
+        let selected: [EKCalendar]?
+        switch filter {
+        case .all:
+            selected = nil
+        case .selected(let ids):
+            let matches = store.calendars(for: .event).filter { ids.contains($0.calendarIdentifier) }
+            guard !matches.isEmpty else { return [] }
+            selected = matches
+        }
+        let predicate = store.predicateForEvents(withStart: interval.start, end: interval.end, calendars: selected)
         return store.events(matching: predicate).compactMap { event in
             let start: Date? = event.startDate
             let end: Date? = event.endDate
@@ -471,6 +594,10 @@ private struct SettingsDraft: Equatable {
     var showIcon: Bool
     var showAgenda: Bool
     var openAtLogin: Bool
+    var calendarFilter: CalendarFilter
+    var showWorldClocks: Bool
+    var worldClocks: [WorldClock]
+    var worldClockFormat: WorldClockFormat
 
     static var current: SettingsDraft {
         let defaults = UserDefaults.standard
@@ -480,7 +607,11 @@ private struct SettingsDraft: Equatable {
             customFormat: defaults.string(forKey: "customMenuBarFormat") ?? MenuBarFormat.defaultCustomPattern,
             showIcon: defaults.object(forKey: "showHorizonIcon") as? Bool ?? true,
             showAgenda: defaults.object(forKey: "showCalendarEvents") as? Bool ?? false,
-            openAtLogin: LoginItemManager.isRegistered(LoginItemManager.status)
+            openAtLogin: LoginItemManager.isRegistered(LoginItemManager.status),
+            calendarFilter: CalendarFilter(storage: defaults.string(forKey: "calendarFilter") ?? ""),
+            showWorldClocks: defaults.bool(forKey: "showWorldClocks"),
+            worldClocks: WorldClock.decode(defaults.string(forKey: "worldClocks") ?? "[]"),
+            worldClockFormat: WorldClockFormat(rawValue: defaults.string(forKey: "worldClockFormat") ?? "") ?? .system
         )
     }
 
@@ -492,6 +623,10 @@ private struct SettingsDraft: Equatable {
         defaults.set(menuFormat != .dateOnly, forKey: "showTimeInMenu")
         defaults.set(showIcon, forKey: "showHorizonIcon")
         defaults.set(showAgenda, forKey: "showCalendarEvents")
+        defaults.set(calendarFilter.storage, forKey: "calendarFilter")
+        defaults.set(WorldClock.encode(worldClocks), forKey: "worldClocks")
+        defaults.set(worldClockFormat.rawValue, forKey: "worldClockFormat")
+        defaults.set(showWorldClocks, forKey: "showWorldClocks")
     }
 }
 
@@ -499,12 +634,14 @@ private enum SettingsSection: String, CaseIterable {
     case general = "General"
     case display = "Display"
     case calendar = "Calendar"
+    case worldClocks = "World Clocks"
 
     var icon: String {
         switch self {
         case .general: return "gearshape"
         case .display: return "slider.horizontal.3"
         case .calendar: return "calendar"
+        case .worldClocks: return "globe"
         }
     }
 }
@@ -516,6 +653,7 @@ struct AubeSettings: View {
     @State private var saving = false
     @State private var message: String?
     @State private var section: SettingsSection = .display
+    @State private var zoneSearch = ""
     @State private var loginStatus = LoginItemManager.status
     @ObservedObject private var eventStore = CalendarEventStore.shared
 
@@ -535,6 +673,8 @@ struct AubeSettings: View {
                             displayPreferences
                         case .calendar:
                             calendarPreferences
+                        case .worldClocks:
+                            clockPreferences
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -548,13 +688,16 @@ struct AubeSettings: View {
         .frame(width: 490, height: 400)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
-            eventStore.refreshAuthorization()
+            eventStore.refreshCalendars()
             refreshLoginStatus()
         }
         .onChange(of: draft) { _, _ in message = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            eventStore.refreshAuthorization()
+            eventStore.refreshCalendars()
             refreshLoginStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+            eventStore.refreshCalendars()
         }
     }
 
@@ -714,47 +857,210 @@ struct AubeSettings: View {
     }
 
     private var calendarPreferences: some View {
-        preferenceGroup("Integration") {
-            HStack(alignment: .center, spacing: 10) {
-                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 35, height: 35)
-                        .accessibilityHidden(true)
-                } else {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 24))
-                        .frame(width: 35, height: 35)
-                        .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 16) {
+            preferenceGroup("Integration") {
+                HStack(alignment: .center, spacing: 10) {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 35, height: 35)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 24))
+                            .frame(width: 35, height: 35)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Apple Calendar")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Uses calendars configured on this Mac.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
                 }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Apple Calendar")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("Uses calendars configured on this Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            Divider()
-            Toggle("Show calendar events", isOn: $draft.showAgenda)
-                .toggleStyle(.switch)
-                .disabled(saving)
-
-            if draft.showAgenda {
                 Divider()
-                HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: eventStore.hasAccess ? "checkmark.circle.fill" : "info.circle")
-                        .foregroundStyle(eventStore.hasAccess ? Color.green : Color.secondary)
-                    Text(eventStore.hasAccess ? "Calendar connected" : eventStore.accessMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Toggle("Show calendar events", isOn: $draft.showAgenda)
+                    .toggleStyle(.switch)
+                    .disabled(saving)
+    
+                if draft.showAgenda {
+                    Divider()
+                    HStack(alignment: .top, spacing: 7) {
+                        Image(systemName: eventStore.hasAccess ? "checkmark.circle.fill" : "info.circle")
+                            .foregroundStyle(eventStore.hasAccess ? Color.green : Color.secondary)
+                        Text(eventStore.hasAccess ? "Calendar connected" : eventStore.accessMessage)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if draft.showAgenda && eventStore.hasAccess {
+                calendarSelection
+            }
+        }
+    }
+
+    private var calendarSelection: some View {
+        preferenceGroup("Calendars") {
+            Toggle("All calendars", isOn: Binding(
+                get: { draft.calendarFilter == .all },
+                set: { all in
+                    draft.calendarFilter = all ? .all : .selected(Set(eventStore.calendars.map(\.id)))
+                }
+            ))
+            .toggleStyle(.switch)
+            .disabled(saving)
+            if eventStore.calendars.isEmpty {
+                Text("No calendars configured on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(eventStore.calendars) { item in
+                    HStack(spacing: 8) {
+                        Toggle(isOn: Binding(
+                            get: { draft.calendarFilter.includes(item.id) },
+                            set: { included in
+                                var ids: Set<String>
+                                switch draft.calendarFilter {
+                                case .all: ids = Set(eventStore.calendars.map(\.id))
+                                case .selected(let existing): ids = existing
+                                }
+                                if included { ids.insert(item.id) } else { ids.remove(item.id) }
+                                draft.calendarFilter = .selected(ids)
+                            }
+                        )) {
+                            HStack(spacing: 6) {
+                                Circle().fill(item.color).frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title).lineLimit(1)
+                                    Text(item.source).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(saving)
+                    }
                 }
             }
         }
+    }
+
+    private var clockPreferences: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            preferenceGroup("Display") {
+                Toggle("Show world clocks", isOn: $draft.showWorldClocks)
+                    .toggleStyle(.switch)
+                    .disabled(saving)
+                Picker("Time format", selection: $draft.worldClockFormat) {
+                    ForEach(WorldClockFormat.allCases, id: \.self) { format in
+                        Text(format.title).tag(format)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(saving)
+            }
+            preferenceGroup("Cities") {
+                if draft.worldClocks.isEmpty {
+                    Text("Add a city to display its local time.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(draft.worldClocks) { clock in
+                    clockSettingsRow(clock)
+                    Divider()
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search city or time zone", text: $zoneSearch)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(saving)
+                }
+                if !zoneSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let matches = WorldClock.matches(zoneSearch, excluding: Set(draft.worldClocks.map(\.id)))
+                    if matches.isEmpty {
+                        Text("No matching time zones to add.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(Array(matches.prefix(12)), id: \.self) { id in
+                            Button {
+                                draft.worldClocks.append(WorldClock(id: id))
+                                draft.showWorldClocks = true
+                                zoneSearch = ""
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(WorldClock(id: id).city).font(.system(size: 12))
+                                        Text(id).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "plus.circle").foregroundStyle(Color.accentColor)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(saving)
+                        }
+                        if matches.count > 12 {
+                            Text("Refine your search to see more cities.")
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func clockSettingsRow(_ clock: WorldClock) -> some View {
+        let index = draft.worldClocks.firstIndex(where: { $0.id == clock.id }) ?? 0
+        return HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 2) {
+                TextField(clock.city, text: Binding(
+                    get: { draft.worldClocks.first(where: { $0.id == clock.id })?.label ?? "" },
+                    set: { label in
+                        if let i = draft.worldClocks.firstIndex(where: { $0.id == clock.id }) {
+                            draft.worldClocks[i].label = String(label.prefix(40))
+                        }
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+                .accessibilityLabel(Text("Label for " + clock.city))
+                Text(clock.id).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 2)
+            clockAction("chevron.up", label: "Move " + clock.city + " up", disabled: index == 0) {
+                moveClock(clock.id, by: -1)
+            }
+            clockAction("chevron.down", label: "Move " + clock.city + " down", disabled: index == draft.worldClocks.count - 1) {
+                moveClock(clock.id, by: 1)
+            }
+            clockAction("minus.circle", label: "Remove " + clock.city, disabled: false) {
+                draft.worldClocks.removeAll { $0.id == clock.id }
+            }
+        }
+        .disabled(saving)
+    }
+
+    private func clockAction(_ symbol: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 20, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(disabled || saving)
+        .accessibilityLabel(Text(label))
+        .help(label)
+    }
+
+    private func moveClock(_ id: String, by delta: Int) {
+        guard let index = draft.worldClocks.firstIndex(where: { $0.id == id }),
+              draft.worldClocks.indices.contains(index + delta) else { return }
+        draft.worldClocks.swapAt(index, index + delta)
     }
 
     private func preferenceGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -828,6 +1134,7 @@ struct AubeSettings: View {
         if selected.showAgenda {
             do {
                 try await eventStore.requestAccess()
+                eventStore.refreshCalendars()
                 message = loginNeedsApproval ? "Settings saved. Open at Login awaits macOS approval." : (eventStore.hasAccess ? "Settings saved. Calendar connected." : "Settings saved. Calendar access is not enabled.")
             } catch {
                 message = "Settings saved, but Calendar could not be connected. Try again."

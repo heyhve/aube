@@ -2,7 +2,7 @@
 
 A quiet, native macOS menu bar companion for your date, calendar and world clocks.
 
-**Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings and an initial EventKit agenda integration, and native Open at Login registration. Native validation of the latest changes is pending. World clocks and release binaries are not yet available.
+**Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings calendar filtering via EventKit, optional world clocks, and native Open at Login registration. Native validation of the latest changes is pending. Release binaries are not yet available.
 
 ## Run locally
 
@@ -14,7 +14,10 @@ Requires macOS 14 or later and Xcode.
 4. Use the gear icon to open Settings. Turn on Compact layout for the smaller view. Click Save to apply changes.
 5. To connect events, enable Show Calendar events and click Save. macOS requests Calendar full access; Aube only reads event data and does not add, edit or delete events. It uses calendars already configured on the Mac. If access was previously denied, enable it in System Settings → Privacy & Security → Calendars.
 
-The pure calendar logic can be tested with `swift test` from the repository root. Native app builds and UI should be tested on a Mac; this initial source was prepared on a non-macOS executor and has not been compiled with Xcode.
+6. In Calendar Settings, choose All calendars or individual calendars once access is granted. Save to apply filtering to both event markers and the agenda. An explicit empty selection shows no events.
+7. In World Clocks Settings, search for a city or IANA time zone, add it, optionally rename it, reorder using arrows, choose a time format, and Save. Use Show world clocks to hide the module without deleting your cities. Compact uses three small cards per row; Standard uses aligned rows. Date rollover is indicated by +1d/−1d (or the applicable difference), and clock offsets are relative to the Mac's time zone.
+
+The pure calendar and world-clock logic can be tested with `swift test` from the repository root. Native app builds and UI should be tested on a Mac; this initial source was prepared on a non-macOS executor and has not been compiled with Xcode.
 
 ## Open at Login
 
@@ -29,8 +32,8 @@ Some macOS versions may emit `NSCocoaErrorDomain Code=4097` / `com.apple.linkd.a
 ## Roadmap
 
 - [x] Initial menu bar and monthly calendar source scaffold (native build pending)
-- [ ] Validate initial Apple Calendar integration and event markers on macOS; add calendar selection
-- [ ] World clocks
+- [x] Calendar filtering and World Clocks source implementation
+- [ ] Validate Apple Calendar filtering, event markers, world clocks, DST and rollover on macOS
 - [ ] Validate native Open at Login registration/removal and remaining persisted module settings
 - [ ] Validate Standard/Compact layouts, accessibility and native rendering
 
