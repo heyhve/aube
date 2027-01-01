@@ -16,6 +16,23 @@ enum PopoverLayout: String, CaseIterable {
     }
 }
 
+/// Automatic preserves the original Standard/Compact presentation.
+private enum WorldClockLayout: String, CaseIterable {
+    case automatic, cards, list
+
+    var title: String {
+        switch self {
+        case .automatic: return "Auto"
+        case .cards: return "Cards"
+        case .list: return "List"
+        }
+    }
+
+    func usesCards(isCompact: Bool) -> Bool {
+        self == .cards || (self == .automatic && isCompact)
+    }
+}
+
 @MainActor
 struct CalendarPopover: View {
     let now: Date
@@ -25,6 +42,7 @@ struct CalendarPopover: View {
     @AppStorage("showWorldClocks") private var showWorldClocks = false
     @AppStorage("worldClocks") private var worldClocksRaw = "[]"
     @AppStorage("worldClockFormat") private var clockFormat: WorldClockFormat = .system
+    @AppStorage("worldClockLayout") private var clockLayout: WorldClockLayout = .automatic
     private var clocks: [WorldClock] { WorldClock.decode(worldClocksRaw) }
     private var displaysClocks: Bool { showWorldClocks && !clocks.isEmpty }
     @ObservedObject private var eventStore = CalendarEventStore.shared
@@ -34,6 +52,7 @@ struct CalendarPopover: View {
     private var grid: MonthGrid { MonthGrid() }
     private var calendar: Calendar { grid.calendar }
     private var isCompact: Bool { layout == .compact }
+    private var clocksUseCards: Bool { clockLayout.usesCards(isCompact: isCompact) }
     private var dayHeight: CGFloat { isCompact ? 20 : 32 }
     private var popoverWidth: CGFloat { isCompact ? (showAgenda || displaysClocks ? 256 : 200) : 336 }
 
@@ -353,11 +372,11 @@ struct CalendarPopover: View {
 
     @ViewBuilder
     private var worldClockSection: some View {
-        if clocks.count > (isCompact ? 6 : 5) {
+        if clocks.count > (clocksUseCards ? 6 : 5) {
             ScrollView {
                 clockContents
             }
-            .frame(height: isCompact ? 112 : 126)
+            .frame(height: clocksUseCards ? 112 : (isCompact ? 86 : 126))
         } else {
             clockContents
         }
@@ -365,7 +384,7 @@ struct CalendarPopover: View {
 
     @ViewBuilder
     private var clockContents: some View {
-        if isCompact {
+        if clocksUseCards {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
                 ForEach(clocks) { clock in
                     VStack(spacing: 1) {
@@ -394,21 +413,27 @@ struct CalendarPopover: View {
                 }
             }
         } else {
-            VStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: isCompact ? 3 : 5) {
                 ForEach(clocks) { clock in
-                    HStack(spacing: 6) {
-                        Text(clock.displayName)
-                            .font(.system(size: 12, weight: .medium))
+                    HStack(spacing: isCompact ? 4 : 8) {
+                        Text(clock.time(at: now, format: clockFormat))
+                            .font(.system(size: isCompact ? 11 : 13))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            // Match the agenda's time column, including its leading color dot.
+                            .frame(width: isCompact ? 91 : 96, alignment: .leading)
+                        Text(clock.displayName)
+                            .font(.system(size: isCompact ? 11 : 13))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Text(clockDifference(clock))
-                            .font(.system(size: 11))
+                            .font(.system(size: isCompact ? 10 : 12))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(clock.time(at: now, format: clockFormat))
-                            .font(.system(size: 13, weight: .semibold))
-                            .monospacedDigit()
-                            .fixedSize()
+                            .minimumScaleFactor(0.75)
+                            .frame(width: isCompact ? 64 : 88, alignment: .trailing)
                     }
                     .help(clockHelp(clock))
                     .accessibilityElement(children: .ignore)
@@ -598,6 +623,7 @@ private struct SettingsDraft: Equatable {
     var showWorldClocks: Bool
     var worldClocks: [WorldClock]
     var worldClockFormat: WorldClockFormat
+    var worldClockLayout: WorldClockLayout
 
     static var current: SettingsDraft {
         let defaults = UserDefaults.standard
@@ -611,7 +637,8 @@ private struct SettingsDraft: Equatable {
             calendarFilter: CalendarFilter(storage: defaults.string(forKey: "calendarFilter") ?? ""),
             showWorldClocks: defaults.bool(forKey: "showWorldClocks"),
             worldClocks: WorldClock.decode(defaults.string(forKey: "worldClocks") ?? "[]"),
-            worldClockFormat: WorldClockFormat(rawValue: defaults.string(forKey: "worldClockFormat") ?? "") ?? .system
+            worldClockFormat: WorldClockFormat(rawValue: defaults.string(forKey: "worldClockFormat") ?? "") ?? .system,
+            worldClockLayout: WorldClockLayout(rawValue: defaults.string(forKey: "worldClockLayout") ?? "") ?? .automatic
         )
     }
 
@@ -626,6 +653,7 @@ private struct SettingsDraft: Equatable {
         defaults.set(calendarFilter.storage, forKey: "calendarFilter")
         defaults.set(WorldClock.encode(worldClocks), forKey: "worldClocks")
         defaults.set(worldClockFormat.rawValue, forKey: "worldClockFormat")
+        defaults.set(worldClockLayout.rawValue, forKey: "worldClockLayout")
         defaults.set(showWorldClocks, forKey: "showWorldClocks")
     }
 }
@@ -956,6 +984,18 @@ struct AubeSettings: View {
                 Toggle("Show world clocks", isOn: $draft.showWorldClocks)
                     .toggleStyle(.switch)
                     .disabled(saving)
+                Picker("Layout", selection: $draft.worldClockLayout) {
+                    ForEach(WorldClockLayout.allCases, id: \.self) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(saving)
+                if draft.worldClockLayout == .automatic {
+                    Text("Cards in Compact, list in Standard.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 Picker("Time format", selection: $draft.worldClockFormat) {
                     ForEach(WorldClockFormat.allCases, id: \.self) { format in
                         Text(format.title).tag(format)
