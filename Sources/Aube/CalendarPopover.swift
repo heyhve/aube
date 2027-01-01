@@ -449,37 +449,161 @@ private struct SettingsDraft: Equatable {
     }
 }
 
+private enum SettingsSection: String, CaseIterable {
+    case display = "Display"
+    case calendar = "Calendar"
+
+    var icon: String {
+        switch self {
+        case .display: return "slider.horizontal.3"
+        case .calendar: return "calendar"
+        }
+    }
+}
+
 @MainActor
 struct AubeSettings: View {
     @State private var draft = SettingsDraft.current
     @State private var saved = SettingsDraft.current
     @State private var saving = false
     @State private var message: String?
+    @State private var section: SettingsSection = .display
     @ObservedObject private var eventStore = CalendarEventStore.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Toggle("Compact layout", isOn: $draft.compact)
-                .toggleStyle(.switch)
-                .disabled(saving)
-            Divider()
-            Toggle("Show time in menu bar", isOn: $draft.showTime)
-                .toggleStyle(.switch)
-                .disabled(saving)
-            Toggle("Show Horizon icon", isOn: $draft.showIcon)
-                .toggleStyle(.switch)
-                .disabled(saving)
-            Divider()
-            Toggle("Show Calendar events", isOn: $draft.showAgenda)
-                .toggleStyle(.switch)
-                .disabled(saving)
-            if draft.showAgenda {
-                Text(eventStore.hasAccess ? "Connected to your Mac’s calendars." : eventStore.accessMessage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                sidebar
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(section.rawValue)
+                            .font(.system(size: 19, weight: .semibold))
+                        switch section {
+                        case .display:
+                            displayPreferences
+                        case .calendar:
+                            calendarPreferences
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Spacer(minLength: 4)
+            Divider()
+            actions
+        }
+        .frame(width: 490, height: 330)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { eventStore.refreshAuthorization() }
+        .onChange(of: draft) { _, _ in message = nil }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            eventStore.refreshAuthorization()
+        }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(SettingsSection.allCases, id: \.self) { item in
+                Button {
+                    section = item
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 13))
+                            .frame(width: 18)
+                        Text(item.rawValue)
+                            .font(.system(size: 12, weight: section == item ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .foregroundStyle(section == item ? Color.accentColor : Color.primary)
+                    .background {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(section == item ? Color.accentColor.opacity(0.13) : Color.clear)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(section == item ? [.isSelected] : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(width: 130)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .underPageBackgroundColor).opacity(0.4))
+    }
+
+    private var displayPreferences: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            preferenceGroup("Popover") {
+                VStack(alignment: .leading, spacing: 5) {
+                    Toggle("Compact layout", isOn: $draft.compact)
+                        .toggleStyle(.switch)
+                        .disabled(saving)
+                    Text("Use a smaller calendar and denser spacing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            preferenceGroup("Menu bar") {
+                Toggle("Show time", isOn: $draft.showTime)
+                    .toggleStyle(.switch)
+                    .disabled(saving)
+                Divider()
+                Toggle("Show Horizon icon", isOn: $draft.showIcon)
+                    .toggleStyle(.switch)
+                    .disabled(saving)
+            }
+        }
+    }
+
+    private var calendarPreferences: some View {
+        preferenceGroup("Events") {
+            Toggle("Show calendar events", isOn: $draft.showAgenda)
+                .toggleStyle(.switch)
+                .disabled(saving)
+            Text("Display events from the calendars already configured on your Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if draft.showAgenda {
+                Divider()
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: eventStore.hasAccess ? "checkmark.circle.fill" : "info.circle")
+                        .foregroundStyle(eventStore.hasAccess ? Color.green : Color.secondary)
+                    Text(eventStore.hasAccess ? "Calendar connected" : eventStore.accessMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func preferenceGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 9, content: content)
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                }
+        }
+    }
+
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: 7) {
             if let message {
                 Text(message)
                     .font(.caption)
@@ -488,9 +612,12 @@ struct AubeSettings: View {
             }
             HStack {
                 Button("Quit Aube") { NSApplication.shared.terminate(nil) }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
                     .disabled(saving)
                 Spacer()
                 Button("Cancel") { SettingsWindow.shared.close() }
+                    .keyboardShortcut(.cancelAction)
                     .disabled(saving)
                 Button(saving ? "Saving…" : "Save") {
                     Task { @MainActor in await save() }
@@ -499,13 +626,8 @@ struct AubeSettings: View {
                 .disabled(saving || (draft == saved && !(draft.showAgenda && eventStore.canRequestAccess)))
             }
         }
-        .padding(20)
-        .frame(width: 360, alignment: .topLeading)
-        .onAppear { eventStore.refreshAuthorization() }
-        .onChange(of: draft) { _, _ in message = nil }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            eventStore.refreshAuthorization()
-        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
     }
 
     private func save() async {
@@ -545,7 +667,7 @@ final class SettingsWindow {
         if let window {
             if !window.isVisible {
                 window.contentViewController = NSHostingController(rootView: AubeSettings())
-                window.setContentSize(NSSize(width: 360, height: 340))
+                window.setContentSize(NSSize(width: 490, height: 330))
             }
             settingsWindow = window
         } else {
@@ -556,7 +678,7 @@ final class SettingsWindow {
             newWindow.isReleasedWhenClosed = false
             newWindow.hidesOnDeactivate = false
             newWindow.collectionBehavior = [.moveToActiveSpace]
-            newWindow.setContentSize(NSSize(width: 360, height: 340))
+            newWindow.setContentSize(NSSize(width: 490, height: 330))
             newWindow.center()
             window = newWindow
             settingsWindow = newWindow
