@@ -52,7 +52,11 @@ struct CalendarPopover: View {
             }
             Divider()
             HStack {
-                SettingsLink {
+                Button {
+                    Task { @MainActor in
+                        SettingsWindow.shared.show()
+                    }
+                } label: {
                     Image(systemName: "gearshape")
                 }
                 .buttonStyle(.borderless)
@@ -107,12 +111,51 @@ struct AubeSettings: View {
     @AppStorage("showHorizonIcon") private var showIcon = true
 
     var body: some View {
-        Form {
+        VStack(alignment: .leading, spacing: 16) {
             Toggle("Show time in menu bar", isOn: $showTime)
+                .toggleStyle(.switch)
             Toggle("Show Horizon icon", isOn: $showIcon)
-            Button("Quit Aube") { NSApplication.shared.terminate(nil) }
+                .toggleStyle(.switch)
+            Divider()
+            HStack {
+                Spacer()
+                Button("Quit Aube") { NSApplication.shared.terminate(nil) }
+            }
         }
         .padding(24)
         .frame(width: 360)
+    }
+}
+
+/// A menu bar-only app has no ordinary SwiftUI window to bring forward.
+/// Keep one explicitly owned settings window and reuse it on every click.
+@MainActor
+final class SettingsWindow {
+    static let shared = SettingsWindow()
+    private var window: NSWindow?
+
+    private init() {}
+
+    func show() {
+        let settingsWindow: NSWindow
+        if let window {
+            settingsWindow = window
+        } else {
+            let hosting = NSHostingController(rootView: AubeSettings())
+            let newWindow = NSWindow(contentViewController: hosting)
+            newWindow.title = "Aube Settings"
+            newWindow.styleMask = [.titled, .closable]
+            newWindow.isReleasedWhenClosed = false
+            newWindow.hidesOnDeactivate = false
+            newWindow.collectionBehavior = [.moveToActiveSpace]
+            newWindow.setContentSize(NSSize(width: 360, height: 180))
+            newWindow.center()
+            window = newWindow
+            settingsWindow = newWindow
+        }
+
+        // LSUIElement apps can activate without adding a Dock icon.
+        NSApp.activate()
+        settingsWindow.makeKeyAndOrderFront(nil)
     }
 }
