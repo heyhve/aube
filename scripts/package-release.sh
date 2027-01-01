@@ -32,7 +32,7 @@ xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Release \
 
 app="$work/build/Build/Products/Release/Aube.app"
 test -x "$app/Contents/MacOS/Aube"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Aube"
+lipo "$app/Contents/MacOS/Aube" -verify_arch arm64 x86_64
 codesign --verify --deep --strict --verbose=2 "$app"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
 test "$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$app/Contents/Info.plist")" = "14.0"
@@ -50,7 +50,7 @@ mounted=1
 test -x "$mount/Aube.app/Contents/MacOS/Aube"
 test -L "$mount/Applications"
 test "$(readlink "$mount/Applications")" = "/Applications"
-lipo -verify_arch arm64 x86_64 "$mount/Aube.app/Contents/MacOS/Aube"
+lipo "$mount/Aube.app/Contents/MacOS/Aube" -verify_arch arm64 x86_64
 codesign --verify --deep --strict --verbose=2 "$mount/Aube.app"
 hdiutil detach "$mount"
 mounted=0
