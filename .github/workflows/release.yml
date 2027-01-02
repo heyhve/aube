@@ -1,0 +1,62 @@
+name: GitHub beta release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - RELEASE_VERSION
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aube-beta-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Test, package and publish beta
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Swift unit tests
+        run: swift test
+
+      - name: Build and verify universal DMG
+        run: bash scripts/package-release.sh "$RUNNER_TEMP/aube-release"
+
+      - name: Publish new prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(cat RELEASE_VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          asset="Aube-$version-universal.dmg"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; no assets were changed."
+            exit 0
+          fi
+          existing_tag="$(git ls-remote --tags origin "refs/tags/$tag")"
+          if [[ -n "$existing_tag" ]]; then
+            echo "Tag $tag already exists without a visible release; refusing to overwrite or retarget it." >&2
+            exit 1
+          fi
+          gh release create "$tag" \
+            "$RUNNER_TEMP/aube-release/$asset" \
+            "$RUNNER_TEMP/aube-release/$asset.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Aube $tag — Beta" --notes-file RELEASE_NOTES.md \
+            --prerelease --latest=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets

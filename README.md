@@ -2,7 +2,16 @@
 
 A quiet, native macOS menu bar companion for your date, calendar and world clocks.
 
-**Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings calendar filtering via EventKit, optional world clocks, and native Open at Login registration. Native validation of the latest changes is pending. Release binaries are not yet available.
+**Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings calendar filtering via EventKit, optional world clocks, and native Open at Login registration. Native installation and OS integration validation are ongoing. Aube is distributed only through GitHub Releases.
+
+## Download
+
+**[Download Aube for macOS (beta)](https://github.com/heyhve/aube/releases)**
+
+- Requires macOS 14 (Sonoma) or later.
+- Universal disk image for Apple Silicon and Intel. Download the `.dmg` asset, open it and drag Aube to Applications.
+- The beta is ad hoc signed, not Developer ID signed or notarized by Apple. macOS may warn or block installation. If it blocks launch, wait for a notarized release or build from source in Xcode. Do not disable macOS security protections.
+- Release assets include a SHA-256 checksum for integrity verification.
 
 ## Run locally
 
@@ -19,7 +28,7 @@ Requires macOS 14 or later and Xcode.
 
 ## Testing and regression checks
 
-The [macOS CI workflow](https://github.com/heyhve/aube/actions/workflows/macos-ci.yml) runs on pushes, pull requests and manual dispatch. It executes the Swift package unit tests and compiles the native Aube app in Debug and Release without distribution signing. Any failed test or build fails the workflow. For enforced merges, configure the **Tests and native builds** check as required in the repository's branch rules after the first successful run.
+The [macOS CI workflow](https://github.com/heyhve/aube/actions/workflows/macos-ci.yml) runs on pushes, pull requests and manual dispatch. It executes the Swift package unit tests and compiles the native Aube app in Debug and Release without distribution signing. Any failed test or build fails the workflow. The **Tests and native builds** check is required to merge into protected `main` via pull request. CI also builds and verifies the universal beta disk image.
 
 Run the same checks locally:
 
@@ -32,6 +41,16 @@ xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Release -destinat
 Tests exercise month grids, leap years, navigation, DST, agenda day boundaries, menu formatting and seconds scheduling decisions, calendar selection, clock time zones/search/ordering, settings migration and persistence, and login registration transitions with a fake service. Tests use isolated preferences and synthetic dates; they do not access personal events or modify OS login items.
 
 Before release, run the [native smoke checklist](TESTING.md). CI compilation and unit tests cannot verify real Calendar permissions, login-session behavior, or the interactive appearance of the menu bar popover.
+
+## Release process
+
+GitHub Releases is the only distribution channel. To publish a new early beta, update `RELEASE_VERSION` and `RELEASE_NOTES.md` together in a PR targeting `main`. CI tests the code, builds the native app and verifies the universal disk image. A merge changing `RELEASE_VERSION` triggers the [beta release workflow](https://github.com/heyhve/aube/actions/workflows/release.yml), which repeats tests and packaging, then publishes a versioned prerelease and checksum. The workflow can also be manually run on `main`. It never overwrites existing releases or tags. Developer ID signing/notarization is a future public-release requirement.
+
+To create the same beta disk image locally:
+
+```sh
+bash scripts/package-release.sh
+```
 
 ## Open at Login
 
