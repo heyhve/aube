@@ -4,6 +4,8 @@ A quiet, native macOS menu bar companion for your date, calendar and world clock
 
 **Early development.** Aube includes a native menu bar, monthly calendar, Standard and Compact layouts, staged Settings calendar filtering via EventKit, optional world clocks, and native Open at Login registration. Native installation and OS integration validation are ongoing. Aube is distributed only through GitHub Releases.
 
+The app uses the Horizon icon (warm cream `#F5E9DA` and charcoal `#202124`). The vector source is in [branding/horizon-app-icon.svg](branding/horizon-app-icon.svg).
+
 ## Download
 
 **[Download Aube for macOS (beta)](https://github.com/heyhve/aube/releases)**
@@ -28,7 +30,7 @@ Requires macOS 14 or later and Xcode.
 
 ## Testing and regression checks
 
-The [macOS CI workflow](https://github.com/heyhve/aube/actions/workflows/macos-ci.yml) runs on pushes, pull requests and manual dispatch. It executes the Swift package unit tests and compiles the native Aube app in Debug and Release without distribution signing. Any failed test or build fails the workflow. The **Tests and native builds** check is required to merge into protected `main` via pull request. CI also builds and verifies the universal beta disk image.
+The [macOS CI workflow](https://github.com/heyhve/aube/actions/workflows/macos-ci.yml) runs on pushes, pull requests and manual dispatch. It executes the Swift package unit tests and compiles the native Aube app in Debug and Release without distribution signing. Any failed test or build fails the workflow. The **Tests and native builds** check is required to merge into protected `main` via pull request. CI also builds and verifies the universal beta disk image, including the compiled Horizon application icon.
 
 Run the same checks locally:
 

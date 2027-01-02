@@ -24,6 +24,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Assert Finder has a real, decodable app icon instead of the generic placeholder.
+verify_app_icon() {
+  local bundle="$1" icon_name icon_path
+  icon_name="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$bundle/Contents/Info.plist")"
+  case "$icon_name" in
+    AppIcon|AppIcon.icns) ;;
+    *) echo "Unexpected bundle icon: $icon_name" >&2; return 1 ;;
+  esac
+  icon_path="$bundle/Contents/Resources/AppIcon.icns"
+  test -s "$icon_path"
+  sips -g format "$icon_path" | grep -Eq 'format: icns$'
+}
+
 xcodebuild -project Aube.xcodeproj -scheme Aube -configuration Release \
   -destination 'platform=macOS' -derivedDataPath "$work/build" \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
@@ -34,6 +47,7 @@ app="$work/build/Build/Products/Release/Aube.app"
 test -x "$app/Contents/MacOS/Aube"
 lipo "$app/Contents/MacOS/Aube" -verify_arch arm64 x86_64
 codesign --verify --deep --strict --verbose=2 "$app"
+verify_app_icon "$app"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
 test "$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$app/Contents/Info.plist")" = "14.0"
 
@@ -52,6 +66,8 @@ test -L "$mount/Applications"
 test "$(readlink "$mount/Applications")" = "/Applications"
 lipo "$mount/Aube.app/Contents/MacOS/Aube" -verify_arch arm64 x86_64
 codesign --verify --deep --strict --verbose=2 "$mount/Aube.app"
+verify_app_icon "$mount/Aube.app"
+cmp "$app/Contents/Resources/AppIcon.icns" "$mount/Aube.app/Contents/Resources/AppIcon.icns"
 hdiutil detach "$mount"
 mounted=0
 
